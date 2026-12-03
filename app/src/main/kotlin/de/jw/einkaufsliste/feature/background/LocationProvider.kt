@@ -58,6 +58,8 @@ class LocationProvider(private val context: Context) {
             return Located(here, movement = null)
         }
         val start = first.toGeoPoint()
+        // Too coarse to measure a movement from: no point in waiting for a second fix.
+        if (!Movement.isUsable(first.accuracyMeters())) return Located(start, movement = null)
         val second = laterFix(first) ?: return Located(start, movement = null)
         val end = second.toGeoPoint()
         val seconds = (second.elapsedRealtimeNanos - first.elapsedRealtimeNanos) / NANOS_PER_SECOND
@@ -66,14 +68,14 @@ class LocationProvider(private val context: Context) {
 
     /**
      * The first fix of [locateWithMovement]. A cached fix too coarse to measure a movement with
-     * (in the foreground service usually its last Wi-Fi or cell update) is replaced by a fresh
-     * GPS fix when one comes in time.
+     * (in the foreground service usually its last Wi-Fi or cell update, only a moment old) is
+     * replaced by a newly computed GPS fix when one comes in time.
      */
     private suspend fun firstFix(): Location? {
         val fix = currentFix(precise = true) ?: return null
         if (Movement.isUsable(fix.accuracyMeters())) return fix
         val fresh = runLogging(TAG, "Fresh location failed") {
-            freshFix(Priority.PRIORITY_HIGH_ACCURACY, SECOND_FIX_MAX_AGE_MS)
+            freshFix(Priority.PRIORITY_HIGH_ACCURACY, maxAgeMillis = 0L)
         }
         return fresh?.takeIf { it.elapsedRealtimeNanos > fix.elapsedRealtimeNanos } ?: fix
     }
@@ -144,7 +146,7 @@ class LocationProvider(private val context: Context) {
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val NANOS_PER_SECOND = 1_000_000_000.0
 
-        /** The second fix (or a replaced first one) must be this fresh, so it does not come from the cache. */
+        /** The second fix must be this fresh, so it is not the first one again from the cache. */
         private val SECOND_FIX_MAX_AGE_MS: Long = TimeUnit.SECONDS.toMillis(5)
         private val FIX_DURATION_MS: Long = TimeUnit.SECONDS.toMillis(20)
         private val TIMEOUT_SLACK_MS: Long = TimeUnit.SECONDS.toMillis(5)

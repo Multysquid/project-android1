@@ -40,8 +40,12 @@ internal enum class SettingsMessageAction(val label: String) {
     GRANT_LOCATION("Erlauben"),
 }
 
-/** A one-off German snackbar message, optionally with a button. */
-internal data class SettingsMessage(val text: String, val action: SettingsMessageAction? = null)
+/** A one-off German snackbar message, optionally with a button; [long] texts stay longer on screen. */
+internal data class SettingsMessage(
+    val text: String,
+    val action: SettingsMessageAction? = null,
+    val long: Boolean = false,
+)
 
 /**
  * Google's model list for the stored key: [fromGoogle] is null until it was loaded (or when
@@ -201,7 +205,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val outcome = container.appScope.async { container.shopCheckRunner.run(CheckTrigger.MANUAL) }.await()
                 val action = if (outcome.matchingShops > 0) SettingsMessageAction.SHOW_NEARBY else null
-                _messages.send(SettingsMessage(outcome.message, action))
+                // The result plus the sentence about the movement: too long for a short snackbar.
+                _messages.send(SettingsMessage(outcome.message, action, long = true))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

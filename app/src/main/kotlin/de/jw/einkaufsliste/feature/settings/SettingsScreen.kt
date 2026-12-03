@@ -99,7 +99,7 @@ fun SettingsScreen(
             val result = snackbarHostState.showSnackbar(
                 message = message.text,
                 actionLabel = action?.label,
-                duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long,
+                duration = if (action == null && !message.long) SnackbarDuration.Short else SnackbarDuration.Long,
             )
             if (result != SnackbarResult.ActionPerformed) return@collect
             when (action) {

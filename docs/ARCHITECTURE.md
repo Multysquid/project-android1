@@ -166,14 +166,15 @@ A way no longer than the two fixes' accuracies added up is location noise: stand
 speed 0, a circle around the newer fix (`Movement.isStill`). The area is also the circle
 around the newer known position without precise location, when a fix fails, when a fix is
 less accurate than 50 m or has no accuracy (`Movement.MAX_ACCURACY_METERS`; a coarse cached
-first fix is first replaced by a fresh GPS fix), when the fixes are more than 60 s apart (the
-phone slept during the wait), or for a jump of the location (faster than about 300 km/h).
+first fix is first replaced by a newly computed GPS fix, and a first fix still too coarse
+skips the second), when the fixes are more than 60 s apart (the phone slept during the
+wait), or for a jump of the location (faster than about 300 km/h).
 The foreground service holds a partial wake lock during each check, since a foreground
 service does not keep the CPU awake; WorkManager jobs hold their own. Geofence checks use
 the event's location as a circle, since their broadcast must finish within seconds; the
 "In der Nähe" screen also searches a circle around the current position. Distances shown
 and the ranking go by the current position (the pill's end). "Jetzt prüfen" reports the
-speed estimate ("kaum bewegt" when standing still).
+speed estimate ("Keine messbare Bewegung" when standing still).
 
 Version 1 stored every setting on each save, including its default radius of 500 m.
 `SettingsUpgradeMigration` (a DataStore migration; each step runs once) turns a stored

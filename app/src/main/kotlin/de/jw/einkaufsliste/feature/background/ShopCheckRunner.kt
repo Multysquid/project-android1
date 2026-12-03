@@ -170,7 +170,8 @@ class ShopCheckRunner(private val context: Context, private val container: AppCo
         if (movement != null) {
             val seconds = Math.round(movement.seconds)
             return if (movement.isStill) {
-                " Du hast dich kaum bewegt (zwei Standorte im Abstand von $seconds Sekunden)."
+                // Up to the fixes' inaccuracy (indoors tens of meters) a slow walk cannot be told from noise.
+                " Keine messbare Bewegung in $seconds Sekunden."
             } else {
                 " Dein Tempo: etwa ${GeoMath.formatSpeed(movement.speedMetersPerSecond)} " +
                     "(geschätzt aus zwei Standorten im Abstand von $seconds Sekunden)."
