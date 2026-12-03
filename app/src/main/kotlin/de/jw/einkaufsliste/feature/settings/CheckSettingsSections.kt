@@ -35,8 +35,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import de.jw.einkaufsliste.core.schedule.CheckSchedule
 
+/** [preciseLocation]: the check can measure the way moved (two precise fixes), so the radius goes around it. */
 @Composable
-internal fun RadiusSection(radiusMeters: Int, onRadiusChange: (Int) -> Unit) {
+internal fun RadiusSection(radiusMeters: Int, preciseLocation: Boolean, onRadiusChange: (Int) -> Unit) {
     val options = SettingsOptions.RADIUS_METERS
     // Local while dragging; reset whenever the stored value changes.
     var position by remember(radiusMeters) {
@@ -52,7 +53,11 @@ internal fun RadiusSection(radiusMeters: Int, onRadiusChange: (Int) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Läden in diesem Umkreis um deinen Standort",
+            if (preciseLocation) {
+                "Läden in diesem Umkreis um deinen Weg der letzten 30 Sekunden"
+            } else {
+                "Läden in diesem Umkreis um deinen Standort"
+            },
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
@@ -224,11 +229,20 @@ internal fun NotificationRulesSection(
     }
 }
 
-/** "Jetzt prüfen" with a spinner while the check runs; the result arrives as a snackbar. */
+/**
+ * "Jetzt prüfen" with a spinner while the check runs; the result arrives as a snackbar. Only with
+ * [preciseLocation] does the check locate twice (about half a minute) and estimate the speed.
+ */
 @Composable
-internal fun CheckNowRow(running: Boolean, onCheckNow: () -> Unit) {
+internal fun CheckNowRow(running: Boolean, preciseLocation: Boolean, onCheckNow: () -> Unit) {
     SectionText(
-        "Prüft sofort, ob ein Laden in der Nähe etwas von deiner Liste hat.",
+        if (preciseLocation) {
+            "Prüft, ob ein Laden in der Nähe etwas von deiner Liste hat. Dafür bestimmt die App deinen " +
+                "Standort zweimal im Abstand von 30 Sekunden, sucht entlang deines Wegs und schätzt dein Tempo."
+        } else {
+            "Prüft sofort, ob ein Laden in der Nähe etwas von deiner Liste hat. Mit ungefährem Standort " +
+                "sucht die App nur um deinen aktuellen Standort."
+        },
         modifier = Modifier.padding(top = 12.dp),
     )
     FilledTonalButton(

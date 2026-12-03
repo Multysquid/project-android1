@@ -193,7 +193,11 @@ private fun SettingsContent(
             onOpenBatterySetup = onOpenBatterySetup,
             onMessage = viewModel::showMessage,
         )
-        RadiusSection(radiusMeters = settings.radiusMeters, onRadiusChange = viewModel::setRadius)
+        RadiusSection(
+            radiusMeters = settings.radiusMeters,
+            preciseLocation = permissions.current.preciseLocation,
+            onRadiusChange = viewModel::setRadius,
+        )
         IntervalSection(
             intervalMinutes = settings.intervalMinutes,
             backgroundLocation = permissions.current.backgroundLocation,
@@ -213,7 +217,11 @@ private fun SettingsContent(
             onRespectOpeningHoursChange = viewModel::setRespectOpeningHours,
             onCooldownChange = viewModel::setCooldownHours,
         )
-        CheckNowRow(running = checkRunning, onCheckNow = viewModel::checkNow)
+        CheckNowRow(
+            running = checkRunning,
+            preciseLocation = permissions.current.preciseLocation,
+            onCheckNow = viewModel::checkNow,
+        )
         GeminiSection(
             hasKey = hasApiKey,
             storedModel = settings.geminiModel,

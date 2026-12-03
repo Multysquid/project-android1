@@ -3,6 +3,7 @@ package de.jw.einkaufsliste.core.match
 import de.jw.einkaufsliste.core.catalog.Assortment
 import de.jw.einkaufsliste.core.catalog.StoreCatalog
 import de.jw.einkaufsliste.core.geo.GeoMath
+import de.jw.einkaufsliste.core.geo.SearchArea
 import de.jw.einkaufsliste.core.model.GeoPoint
 import de.jw.einkaufsliste.core.model.ItemInfo
 import de.jw.einkaufsliste.core.model.PurchaseInfo
@@ -23,9 +24,19 @@ object ShopMatcher {
     /** Extra score for a shop of a known chain ([StoreCatalog.chains]), so popular stores rank first. */
     const val CHAIN_BONUS = 0.25
 
+    /** Like the other [match], for the circle of [radiusMeters] around [here]. */
+    fun match(
+        here: GeoPoint,
+        radiusMeters: Double,
+        shops: List<ShopInfo>,
+        items: List<ItemInfo>,
+        purchases: List<PurchaseInfo> = emptyList(),
+    ): List<ShopMatch> = match(SearchArea.circle(here, radiusMeters), shops, items, purchases)
+
     /**
-     * Returns shops within [radiusMeters] of [here] that probably carry at least one item,
-     * best first. Nobody assigns items to shops: an item matches every shop whose
+     * Returns shops in [area] that probably carry at least one item, best first; each
+     * [ShopMatch.distanceMeters] is measured from [SearchArea.end], where the user is now.
+     * Nobody assigns items to shops: an item matches every shop whose
      * assortment ([StoreCatalog.assortmentsOf]) contains one of the item's
      * [ItemInfo.assortments]. An item the app could not classify matches broad shops
      * ([StoreCatalog.isBroad]). An item also matches every shop it was bought at before.
@@ -35,13 +46,12 @@ object ShopMatcher {
      * for one shop only the best match is kept.
      */
     fun match(
-        here: GeoPoint,
-        radiusMeters: Double,
+        area: SearchArea,
         shops: List<ShopInfo>,
         items: List<ItemInfo>,
         purchases: List<PurchaseInfo> = emptyList(),
     ): List<ShopMatch> {
-        if (!(radiusMeters > 0.0) || items.isEmpty() || shops.isEmpty()) return emptyList()
+        if (!(area.radiusMeters > 0.0) || items.isEmpty() || shops.isEmpty()) return emptyList()
 
         val shopsByItemName: Map<String, Set<String>> = purchases
             .groupBy({ ItemNames.normalize(it.itemName) }, { it.shopId })
@@ -55,8 +65,8 @@ object ShopMatcher {
         val itemOrder = itemComparator()
 
         val matches = shops.distinctBy { it.id }.mapNotNull { shop ->
-            val distance = GeoMath.distanceMeters(here, shop.point)
-            if (!(distance <= radiusMeters)) null else matchShop(shop, distance, candidates, itemOrder)
+            if (shop.point !in area) return@mapNotNull null
+            matchShop(shop, GeoMath.distanceMeters(area.end, shop.point), candidates, itemOrder)
         }
         return removeDuplicates(matches.sortedWith(ranking))
     }

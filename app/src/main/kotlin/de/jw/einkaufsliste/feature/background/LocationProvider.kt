@@ -12,10 +12,15 @@ import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import de.jw.einkaufsliste.core.geo.Movement
 import de.jw.einkaufsliste.core.model.GeoPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
+
+/** Where the user is ([here]) and, when two fixes could be taken, the [movement] that ended there. */
+data class Located(val here: GeoPoint, val movement: Movement?)
 
 /** Location permissions and one-shot fixes from the fused location provider. */
 class LocationProvider(private val context: Context) {
@@ -35,7 +40,55 @@ class LocationProvider(private val context: Context) {
         hasForegroundPermission() && isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
     /** A current fix, or a recent last-known one; null without permission or when none is available in time. */
-    suspend fun currentLocation(): GeoPoint? = currentFix()?.let { GeoPoint(it.latitude, it.longitude) }
+    suspend fun currentLocation(): GeoPoint? = currentFix()?.toGeoPoint()
+
+    /**
+     * Locates the user twice, [MOVEMENT_GAP_MS] apart, for the search pill along the way moved
+     * and the speed estimate (see Movement). Needs precise location: approximate fixes jump by
+     * more than a walk covers. Without it, or when the first precise fix fails, gives one
+     * position: [fallback] (a fix the caller already has) or [currentLocation]; when only the
+     * second fails, the first. Fixes that cannot tell a movement (too inaccurate, too far apart
+     * in time, a jump) give the newer position without one. Null when no position is available.
+     * Never throws except for cancellation.
+     */
+    suspend fun locateWithMovement(fallback: GeoPoint? = null): Located? {
+        val first = if (hasFinePermission()) firstFix() else null
+        if (first == null) {
+            val here = fallback ?: currentLocation() ?: return null
+            return Located(here, movement = null)
+        }
+        val start = first.toGeoPoint()
+        val second = laterFix(first) ?: return Located(start, movement = null)
+        val end = second.toGeoPoint()
+        val seconds = (second.elapsedRealtimeNanos - first.elapsedRealtimeNanos) / NANOS_PER_SECOND
+        return Located(end, Movement.between(start, end, seconds, first.accuracyMeters(), second.accuracyMeters()))
+    }
+
+    /**
+     * The first fix of [locateWithMovement]. A cached fix too coarse to measure a movement with
+     * (in the foreground service usually its last Wi-Fi or cell update) is replaced by a fresh
+     * GPS fix when one comes in time.
+     */
+    private suspend fun firstFix(): Location? {
+        val fix = currentFix(precise = true) ?: return null
+        if (Movement.isUsable(fix.accuracyMeters())) return fix
+        val fresh = runLogging(TAG, "Fresh location failed") {
+            freshFix(Priority.PRIORITY_HIGH_ACCURACY, SECOND_FIX_MAX_AGE_MS)
+        }
+        return fresh?.takeIf { it.elapsedRealtimeNanos > fix.elapsedRealtimeNanos } ?: fix
+    }
+
+    /** A fresh precise fix [MOVEMENT_GAP_MS] after [first] (at once when [first] is that old), or null. */
+    private suspend fun laterFix(first: Location): Location? {
+        if (first.elapsedRealtimeNanos <= 0L) return null
+        val waitMs = first.elapsedRealtimeNanos / NANOS_PER_MILLI + MOVEMENT_GAP_MS - SystemClock.elapsedRealtime()
+        if (waitMs > 0) delay(waitMs.coerceAtMost(MOVEMENT_GAP_MS))
+        if (!hasFinePermission()) return null
+        val fix = runLogging(TAG, "Second location failed") {
+            freshFix(Priority.PRIORITY_HIGH_ACCURACY, SECOND_FIX_MAX_AGE_MS)
+        }
+        return fix?.takeIf { it.elapsedRealtimeNanos > first.elapsedRealtimeNanos }
+    }
 
     /**
      * Like [currentLocation], but returns the [Location] with its accuracy. [precise] asks for
@@ -78,13 +131,25 @@ class LocationProvider(private val context: Context) {
     private fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    private companion object {
-        const val TAG = "LocationProvider"
-        const val NANOS_PER_MILLI = 1_000_000L
-        val FIX_DURATION_MS: Long = TimeUnit.SECONDS.toMillis(20)
-        val TIMEOUT_SLACK_MS: Long = TimeUnit.SECONDS.toMillis(5)
-        val CURRENT_MAX_AGE_MS: Long = TimeUnit.MINUTES.toMillis(2)
-        val LAST_KNOWN_MAX_AGE_MS: Long = TimeUnit.MINUTES.toMillis(10)
-        val PRECISE_MAX_AGE_MS: Long = TimeUnit.SECONDS.toMillis(30)
+    private fun Location.toGeoPoint() = GeoPoint(latitude, longitude)
+
+    /** Accuracy radius in meters; NaN when the fix has none. */
+    private fun Location.accuracyMeters(): Double = if (hasAccuracy()) accuracy.toDouble() else Double.NaN
+
+    companion object {
+        /** Time between the two fixes of [locateWithMovement]. */
+        val MOVEMENT_GAP_MS: Long = TimeUnit.SECONDS.toMillis(30)
+
+        private const val TAG = "LocationProvider"
+        private const val NANOS_PER_MILLI = 1_000_000L
+        private const val NANOS_PER_SECOND = 1_000_000_000.0
+
+        /** The second fix (or a replaced first one) must be this fresh, so it does not come from the cache. */
+        private val SECOND_FIX_MAX_AGE_MS: Long = TimeUnit.SECONDS.toMillis(5)
+        private val FIX_DURATION_MS: Long = TimeUnit.SECONDS.toMillis(20)
+        private val TIMEOUT_SLACK_MS: Long = TimeUnit.SECONDS.toMillis(5)
+        private val CURRENT_MAX_AGE_MS: Long = TimeUnit.MINUTES.toMillis(2)
+        private val LAST_KNOWN_MAX_AGE_MS: Long = TimeUnit.MINUTES.toMillis(10)
+        private val PRECISE_MAX_AGE_MS: Long = TimeUnit.SECONDS.toMillis(30)
     }
 }

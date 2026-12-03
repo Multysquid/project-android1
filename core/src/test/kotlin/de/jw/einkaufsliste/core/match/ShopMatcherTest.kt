@@ -2,6 +2,7 @@ package de.jw.einkaufsliste.core.match
 
 import de.jw.einkaufsliste.core.catalog.Assortment
 import de.jw.einkaufsliste.core.geo.GeoMath
+import de.jw.einkaufsliste.core.geo.SearchArea
 import de.jw.einkaufsliste.core.model.GeoPoint
 import de.jw.einkaufsliste.core.model.ItemInfo
 import de.jw.einkaufsliste.core.model.PurchaseInfo
@@ -369,6 +370,57 @@ class ShopMatcherTest {
         val shop = shop("node/1", SUPERMARKET)
         val result = match(listOf(shop, shop), listOf(item(1, "Milch", MILCH_EIER)))
         assertEquals(1, result.size)
+    }
+
+    @Test
+    fun thePillAlongTheWayMovedFindsShopsBesideTheWholeWay() {
+        // Walked 600 m east; radius 200 m: a pill from here to 600 m east.
+        val now = shop("now", eastMeters = 600.0, northMeters = 0.0).point
+        val area = SearchArea(here, now, 200.0)
+        val items = listOf(item(1, "Milch", MILCH_EIER))
+        val besideTheWay = shop("node/1", northMeters = 150.0, eastMeters = 300.0)
+        val behindTheStart = shop("node/2", northMeters = 0.0, eastMeters = -150.0)
+        val aheadOfTheEnd = shop("node/3", northMeters = 0.0, eastMeters = 750.0)
+        val tooFarBeside = shop("node/4", northMeters = 250.0, eastMeters = 300.0)
+        val pastTheRoundEnd = shop("node/5", northMeters = 150.0, eastMeters = -150.0)
+
+        val result = ShopMatcher.match(
+            area,
+            listOf(besideTheWay, behindTheStart, aheadOfTheEnd, tooFarBeside, pastTheRoundEnd),
+            items,
+        )
+
+        assertEquals(setOf("node/1", "node/2", "node/3"), result.map { it.shop.id }.toSet())
+        // The circle around the current position alone would miss the shops at the start.
+        assertEquals(
+            listOf("node/3"),
+            ShopMatcher.match(SearchArea.circle(now, 200.0), listOf(besideTheWay, behindTheStart, aheadOfTheEnd), items)
+                .map { it.shop.id },
+        )
+    }
+
+    @Test
+    fun distancesInThePillAreMeasuredFromWhereTheUserIsNow() {
+        val now = shop("now", eastMeters = 600.0, northMeters = 0.0).point
+        val atTheStart = shop("node/1", northMeters = 0.0, eastMeters = 0.0)
+        val atTheEnd = shop("node/2", northMeters = 0.0, eastMeters = 590.0)
+
+        val result = ShopMatcher.match(SearchArea(here, now, 200.0), listOf(atTheStart, atTheEnd), listOf(item(1, "Milch", MILCH_EIER)))
+
+        // Same score: the nearer one (to where the user is now) ranks first.
+        assertEquals(listOf("node/2", "node/1"), result.map { it.shop.id })
+        assertEquals(600.0, result.single { it.shop.id == "node/1" }.distanceMeters, 1.0)
+        assertEquals(10.0, result.single { it.shop.id == "node/2" }.distanceMeters, 1.0)
+    }
+
+    @Test
+    fun aPillWithoutMovementIsTheCircle() {
+        val shops = listOf(shop("node/1", northMeters = 400.0), shop("node/2", northMeters = 600.0))
+        val items = listOf(item(1, "Milch", MILCH_EIER))
+        assertEquals(
+            ShopMatcher.match(here, 500.0, shops, items),
+            ShopMatcher.match(SearchArea(here, here, 500.0), shops, items),
+        )
     }
 
     private companion object {

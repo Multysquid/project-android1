@@ -3,6 +3,9 @@ package de.jw.einkaufsliste.feature.background
 import android.content.Context
 import android.util.Log
 import de.jw.einkaufsliste.AppContainer
+import de.jw.einkaufsliste.core.geo.GeoMath
+import de.jw.einkaufsliste.core.geo.Movement
+import de.jw.einkaufsliste.core.geo.SearchArea
 import de.jw.einkaufsliste.core.geofence.GeofenceSelector
 import de.jw.einkaufsliste.core.match.ShopMatcher
 import de.jw.einkaufsliste.core.model.GeoPoint
@@ -20,17 +23,28 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 
 /** What started a check. [MANUAL] runs even when the check is off and never notifies. */
 enum class CheckTrigger { PERIODIC, SERVICE, GEOFENCE, BOOT, MANUAL }
 
-/** [message] is a short German summary, shown after a manual check ("2 Läden mit Artikeln in der Nähe"). */
-data class CheckOutcome(val notifiedShops: Int, val matchingShops: Int, val message: String)
+/**
+ * [message] is a short German summary, shown after a manual check ("2 Läden mit Artikeln in der
+ * Nähe"). [speedMetersPerSecond] is the speed estimate from the two fixes, when they could tell
+ * one (0 when standing still).
+ */
+data class CheckOutcome(
+    val notifiedShops: Int,
+    val matchingShops: Int,
+    val message: String,
+    val speedMetersPerSecond: Double? = null,
+)
 
 /**
  * The shop check shared by WorkManager, the foreground service, geofences and the manual
- * "Jetzt prüfen": location -> shop cache -> matching every shop in the radius -> filters ->
- * notifications -> geofences -> classifying left-over items with Gemini.
+ * "Jetzt prüfen": two locations 30 seconds apart -> shop cache -> matching every shop in the
+ * pill along the way moved (see SearchArea) -> filters -> notifications -> geofences ->
+ * classifying left-over items with Gemini.
  */
 class ShopCheckRunner(private val context: Context, private val container: AppContainer) {
     private val notifier by lazy { ShopNotifier(context) }
@@ -57,7 +71,11 @@ class ShopCheckRunner(private val context: Context, private val container: AppCo
     ): CheckOutcome {
         val outcome = runLogging(TAG, "Check ($trigger) failed") { check(trigger, geofenceShopIds, location) }
             ?: CheckOutcome(0, 0, "Die Prüfung ist fehlgeschlagen.")
-        Log.d(TAG, "Check ($trigger): matching=${outcome.matchingShops} notified=${outcome.notifiedShops}")
+        Log.d(
+            TAG,
+            "Check ($trigger): matching=${outcome.matchingShops} notified=${outcome.notifiedShops} " +
+                "speed=${outcome.speedMetersPerSecond}",
+        )
         return outcome
     }
 
@@ -73,17 +91,23 @@ class ShopCheckRunner(private val context: Context, private val container: AppCo
             return CheckOutcome(0, 0, "Deine Liste ist leer.")
         }
 
-        val locationProvider = container.locationProvider
-        if (knownLocation == null && !locationProvider.hasForegroundPermission()) {
+        if (knownLocation == null && !container.locationProvider.hasForegroundPermission()) {
             return CheckOutcome(0, 0, "Standortzugriff ist nicht erlaubt.")
         }
-        val here = knownLocation ?: locationProvider.currentLocation()
-            ?: return CheckOutcome(0, 0, "Kein Standort verfügbar.")
-
-        // A failed download is fine as long as the cache has shops here.
-        val refresh = runLogging(TAG, "Shop refresh failed") { container.shopRepository.ensureShopsAround(here) }
+        val located = locate(trigger, knownLocation) ?: return CheckOutcome(0, 0, "Kein Standort verfügbar.")
+        val here = located.here
+        val movement = located.movement
 
         val radius = settings.radiusMeters
+        // The pill along the way moved in the last 30 seconds; the circle around [here] when standing
+        // still or without a measured movement.
+        val area = movement?.searchArea(radius.toDouble()) ?: SearchArea.circle(here, radius.toDouble())
+
+        // A failed download is fine as long as the cache has shops here.
+        val refresh = runLogging(TAG, "Shop refresh failed") {
+            container.shopRepository.ensureShopsCovering(area.center, ceil(area.enclosingRadiusMeters).toInt())
+        }
+
         val geofenceIds = if (trigger == CheckTrigger.GEOFENCE) geofenceShopIds.toSet() else emptySet()
         // Every registration fires ENTER for shops the user is near; geofence checks must not loop.
         val updateGeofences = settings.checkEnabled &&
@@ -94,7 +118,7 @@ class ShopCheckRunner(private val context: Context, private val container: AppCo
             emptyList()
         }
 
-        var matches = container.matchService.matchesAround(here, radius.toDouble())
+        var matches = container.matchService.matchesIn(area)
         if (geofenceIds.isNotEmpty()) {
             // The geofence says the user is at the shop even when this fix is a bit outside the radius
             // (but not far outside: a geofence of an older, larger radius may still be registered).
@@ -128,12 +152,51 @@ class ShopCheckRunner(private val context: Context, private val container: AppCo
         val message = when {
             // The cache may hold shops from elsewhere (home), but none here: say why there is nothing.
             matches.isEmpty() && refresh is ShopRefreshResult.Failed &&
-                container.shopRepository.shopsNear(here, radius.toDouble()).isEmpty() -> refresh.message
+                container.shopRepository.shopsIn(area).isEmpty() -> refresh.message
             matches.isEmpty() -> "Gerade kein passender Laden in der Nähe."
             matches.size == 1 -> "1 Laden mit Artikeln von deiner Liste in der Nähe."
             else -> "${matches.size} Läden mit Artikeln von deiner Liste in der Nähe."
         }
-        return CheckOutcome(notifiedShops = notified, matchingShops = matches.size, message = message)
+        return CheckOutcome(
+            notifiedShops = notified,
+            matchingShops = matches.size,
+            message = message + movementText(trigger, movement),
+            speedMetersPerSecond = movement?.speedMetersPerSecond,
+        )
+    }
+
+    /** What the check's message says about the movement (it is shown after "Jetzt prüfen"). */
+    private fun movementText(trigger: CheckTrigger, movement: Movement?): String {
+        if (movement != null) {
+            val seconds = Math.round(movement.seconds)
+            return if (movement.isStill) {
+                " Du hast dich kaum bewegt (zwei Standorte im Abstand von $seconds Sekunden)."
+            } else {
+                " Dein Tempo: etwa ${GeoMath.formatSpeed(movement.speedMetersPerSecond)} " +
+                    "(geschätzt aus zwei Standorten im Abstand von $seconds Sekunden)."
+            }
+        }
+        return when {
+            trigger == CheckTrigger.GEOFENCE -> ""
+            !container.locationProvider.hasFinePermission() ->
+                " Ohne genauen Standort sucht die App nur um deinen Standort und schätzt kein Tempo."
+            else -> " Dein Tempo ließ sich diesmal nicht schätzen."
+        }
+    }
+
+    /**
+     * Where the user is, and how they moved in the last 30 seconds when that can be measured.
+     * Geofence checks take the event's location as it is: their broadcast must finish within
+     * seconds. The others locate twice ([LocationProvider.locateWithMovement]); the service's
+     * location update ([knownLocation]) is the fallback when that fails.
+     */
+    private suspend fun locate(trigger: CheckTrigger, knownLocation: GeoPoint?): Located? {
+        val locationProvider = container.locationProvider
+        if (trigger == CheckTrigger.GEOFENCE) {
+            val here = knownLocation ?: locationProvider.currentLocation() ?: return null
+            return Located(here, movement = null)
+        }
+        return locationProvider.locateWithMovement(fallback = knownLocation)
     }
 
     /**

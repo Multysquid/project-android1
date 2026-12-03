@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -56,6 +57,17 @@ class ShopCheckService : LifecycleService() {
     private var updatesIntervalMinutes = 0
     private var checkJob: Job? = null
 
+    /**
+     * Keeps the CPU awake during a check. A foreground service alone does not: with the screen off
+     * the 30 seconds between the check's two fixes could last minutes (WorkManager jobs hold their
+     * own lock).
+     */
+    private val wakeLock: PowerManager.WakeLock by lazy {
+        (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            .apply { setReferenceCounted(false) }
+    }
+
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val location = result.lastLocation ?: return
@@ -88,6 +100,14 @@ class ShopCheckService : LifecycleService() {
             Log.w(TAG, "Could not remove location updates", e)
         }
         super.onDestroy()
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock.isHeld) wakeLock.release()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not release the wake lock", e)
+        }
     }
 
     private fun startInForeground(): Boolean =
@@ -187,8 +207,13 @@ class ShopCheckService : LifecycleService() {
             val interval = updatesInterval(settings, quietLeft, listEmpty)
             if (interval != updatesIntervalMinutes) requestUpdates(interval)
             if (quietLeft == null && !listEmpty) {
-                withContext(Dispatchers.Default) {
-                    container.shopCheckRunner.run(CheckTrigger.SERVICE, emptyList(), here)
+                wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+                try {
+                    withContext(Dispatchers.Default) {
+                        container.shopCheckRunner.run(CheckTrigger.SERVICE, emptyList(), here)
+                    }
+                } finally {
+                    releaseWakeLock()
                 }
             }
         }
@@ -257,6 +282,10 @@ class ShopCheckService : LifecycleService() {
         private const val TAG = "ShopCheckService"
         private const val EXTRA_INTERVAL_MINUTES = "interval_minutes"
         private const val MINUTES_PER_DAY = 24 * 60
+        private const val WAKE_LOCK_TAG = "Demento:ShopCheck"
+
+        /** Longer than a check takes (two fixes 30 s apart, shop download, Gemini); a safety net only. */
+        private val WAKE_LOCK_TIMEOUT_MS: Long = TimeUnit.MINUTES.toMillis(3)
 
         /** Distinct from the shop notifications' request code (different extras). */
         private const val REQUEST_OPEN_APP = 101

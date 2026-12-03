@@ -3,8 +3,10 @@
 Android-App für eine Einkaufsliste, die lokal auf dem Handy läuft. Artikel kommen per
 Eintippen, Foto (Gemini, eigener API-Schlüssel) oder Barcode auf die Liste und werden
 automatisch in Unterlisten nach Kategorie sortiert. Bei jeder Prüfung im Hintergrund (Abstand
-einstellbar, Standard 15 Minuten) sucht die App jeden Artikel automatisch in allen Läden im
-Umkreis (einstellbar, Standard 1 km) und meldet sich, wenn ein Laden ihn im Sortiment hat.
+einstellbar, Standard 15 Minuten) bestimmt die App deinen Standort (mit „Genauer Standort“)
+zweimal im Abstand von 30 Sekunden, schätzt daraus dein Tempo und sucht jeden Artikel automatisch in allen Läden
+entlang dieses Wegs: im Umkreis (einstellbar, Standard 1 km) um beide Punkte und die Strecke
+dazwischen, also in einer Art Pille. Hat ein Laden den Artikel im Sortiment, meldet sie sich.
 Niemand muss Artikel einem Laden zuordnen: Die App erkennt, was für ein Produkt ein Artikel ist
 (eingebaute Wortliste, genauer mit Gemini), und kennt das übliche Sortiment der großen Ketten
 (Lidl, Aldi, Rewe, Edeka, dm, Rossmann, OBI, MediaMarkt und viele mehr) und aller anderen

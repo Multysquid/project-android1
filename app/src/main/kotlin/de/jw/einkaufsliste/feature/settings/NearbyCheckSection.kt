@@ -214,7 +214,8 @@ internal fun NearbyCheckSection(
         }
         if (permissions.location && !permissions.preciseLocation) {
             NoticeCard(
-                "Nur ungefährer Standort erlaubt. Für Läden in wenigen hundert Metern ist „Genauer Standort“ besser.",
+                "Nur ungefährer Standort erlaubt. Für Läden in wenigen hundert Metern ist „Genauer Standort“ besser. " +
+                    "Ohne ihn sucht die Prüfung nicht entlang deines Wegs und schätzt kein Tempo.",
                 tone = NoticeTone.INFO,
             ) {
                 NoticeAction("App-Einstellungen") { context.openAppDetailsSettings() }

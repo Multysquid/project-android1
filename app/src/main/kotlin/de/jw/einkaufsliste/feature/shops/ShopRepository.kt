@@ -1,6 +1,7 @@
 package de.jw.einkaufsliste.feature.shops
 
 import de.jw.einkaufsliste.core.geo.GeoMath
+import de.jw.einkaufsliste.core.geo.SearchArea
 import de.jw.einkaufsliste.core.model.GeoPoint
 import de.jw.einkaufsliste.core.model.ShopInfo
 import de.jw.einkaufsliste.core.osm.OverpassApi
@@ -42,7 +43,7 @@ sealed interface ShopRefreshResult {
 
 /**
  * Shops from OpenStreetMap, downloaded via Overpass around the user's location and
- * cached in Room. Everything except [ensureShopsAround] works offline on the cache.
+ * cached in Room. Everything except [ensureShopsCovering] works offline on the cache.
  */
 class ShopRepository(
     private val db: AppDatabase,
@@ -56,13 +57,10 @@ class ShopRepository(
 
     fun observeShops(): Flow<List<ShopEntity>> = shopDao.observeAll()
 
-    /** Downloads shops around [here] from Overpass when the cache does not cover it or is older than 7 days. */
-    suspend fun ensureShopsAround(here: GeoPoint, force: Boolean = false): ShopRefreshResult =
-        ensureShopsCovering(here, settings.current().radiusMeters, force)
-
     /**
-     * Like [ensureShopsAround], but makes sure the cache covers [coverRadiusMeters] around [here]
-     * (for a search wider than the radius setting).
+     * Downloads shops from Overpass when the cache does not cover [coverRadiusMeters] around
+     * [here] (the radius setting, a wider search, or the circle around a search pill) or is older
+     * than 7 days. A download always covers at least [fetchRadiusFor] the radius setting.
      *
      * With [force] it downloads even when the cache is fresh, except when the last download
      * covering [here] is less than a minute old (protects the public Overpass servers).
@@ -108,6 +106,10 @@ class ShopRepository(
             .filter { GeoMath.distanceMeters(here, GeoPoint(it.lat, it.lon)) <= radiusMeters }
             .map { it.toShopInfo() }
     }
+
+    /** Cached shops in [area] (a circle or a pill). No network. */
+    suspend fun shopsIn(area: SearchArea): List<ShopInfo> =
+        shopsNear(area.center, area.enclosingRadiusMeters).filter { it.point in area }
 
     suspend fun getShop(id: String): ShopInfo? = shopDao.getById(id)?.toShopInfo()
 

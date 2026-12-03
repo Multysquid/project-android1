@@ -59,6 +59,7 @@ data class PurchaseInfo(
 /**
  * A shop that probably carries some of the open items.
  *
+ * [distanceMeters] is measured from where the user is now (the end of the search area).
  * [learnedItemIds] are the ids of [items] that matched because of purchase history
  * rather than (or in addition to) the shop's assortment.
  */

@@ -138,14 +138,15 @@ finer than the Unterlisten):
    E center, Globus ...) and department stores, and among the other shops those tagged
    `shop=department_store`, `hypermarket`, `general` or `supermarket`. Discounters and
    variety stores (Action, TEDi ...) are not broad.
-3. A shop within the radius matches an item when it sells one of the item's assortments.
+3. A shop in the search area (the pill along the way moved, see "Background check") matches
+   an item when it sells one of the item's assortments.
    An item the app could not classify matches only broad shops (full-range supermarkets,
    hypermarkets, department stores). An item also matches every shop it was bought at
    before (purchase history, recorded when an item is ticked off within ~75 m of a shop).
 4. Shops are ranked by number of matched items, learned matches and known chains weigh
-   extra, then distance. Duplicate OSM objects for the same shop are merged.
-   `MatchService.matchesAround` runs the matcher on `Dispatchers.Default` ("In der Nähe"
-   calls it from the main thread, with up to 5 km of city shops).
+   extra, then distance from where the user is now. Duplicate OSM objects for the same shop
+   are merged. `MatchService.matchesIn` runs the matcher on `Dispatchers.Default` ("In der
+   Nähe" calls it from the main thread, with up to 5 km of city shops).
 
 The item dialog shows "Wird automatisch gesucht" with the assortments and example chains
 (`StoreCatalog.exampleChains`), so the user sees where an item will be looked for.
@@ -154,8 +155,25 @@ The item dialog shows "Wird automatisch gesucht" with the assortments and exampl
 
 Settings: interval (1, 2, 5, 10, 15, 30, 60 min; default 15), radius (default
 1 km), quiet hours, opening hours, per-shop cooldown. Every check matches all open items
-against every cached shop in the radius again, so a new item is looked for at the next
+against every cached shop in the search area again, so a new item is looked for at the next
 check.
+
+Search area: each check (except geofence checks) locates the user twice, 30 s apart, with
+precise location (`LocationProvider.locateWithMovement`). The two fixes give a line and a
+speed estimate (`Movement`); the area is every point within the radius of that line, two
+circles joined along their edges, a "pill" (`SearchArea`, `GeoMath.distanceToSegmentMeters`).
+A way no longer than the two fixes' accuracies added up is location noise: standing still,
+speed 0, a circle around the newer fix (`Movement.isStill`). The area is also the circle
+around the newer known position without precise location, when a fix fails, when a fix is
+less accurate than 50 m or has no accuracy (`Movement.MAX_ACCURACY_METERS`; a coarse cached
+first fix is first replaced by a fresh GPS fix), when the fixes are more than 60 s apart (the
+phone slept during the wait), or for a jump of the location (faster than about 300 km/h).
+The foreground service holds a partial wake lock during each check, since a foreground
+service does not keep the CPU awake; WorkManager jobs hold their own. Geofence checks use
+the event's location as a circle, since their broadcast must finish within seconds; the
+"In der Nähe" screen also searches a circle around the current position. Distances shown
+and the ranking go by the current position (the pill's end). "Jetzt prüfen" reports the
+speed estimate ("kaum bewegt" when standing still).
 
 Version 1 stored every setting on each save, including its default radius of 500 m.
 `SettingsUpgradeMigration` (a DataStore migration; each step runs once) turns a stored
@@ -183,9 +201,10 @@ from Gemini 3 on.
   15 min stays scheduled as a backup in case the service gets killed.
 - In both modes: geofences (radius = setting) around the nearest matching shops
   (max 90), refreshed on each check, re-registered after boot.
-- Each check: location -> refresh shop cache if needed (Overpass, download
-  radius max(3 km, 4x radius) up to 10 km, refresh after 7 days or when leaving
-  the downloaded area) -> match -> filter closed shops / quiet hours / cooldown ->
+- Each check: two locations 30 s apart -> refresh shop cache if needed (Overpass, download
+  radius max(3 km, 4x radius) up to 10 km, must cover the circle around the pill, refresh
+  after 7 days or when leaving the downloaded area) -> match in the pill -> filter closed
+  shops / quiet hours / cooldown ->
   notify (max 3 shops per check) -> update geofences -> classify left-over items with
   Gemini. Gemini comes last so no request delays a notification; its answers count from
   the next check. Checks started by a geofence skip it (the broadcast must finish within
